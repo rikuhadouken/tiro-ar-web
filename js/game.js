@@ -18,15 +18,15 @@ export class Game {
     this.feed = []; this.nums = []; this.booms = []; this.clouds = new Map(); this.hitAt = -1e4; this.hurtAt = -1e4; this.shake = 0; this.blindMs = 0; this.alertUntil = 0; this.bannerUntil = 0;
     this.dummy = 100; this.dummyBack = 0; this.tKills = 0; this.tShots = 0; this.tHits = 0; this.frameMs = 16; this.low = false; this.lowSince = 0; this.last = 0; this.seen = []; this.key = false;
     this.ev = { pointerdown: e => this.down(e), pointerup: e => this.owner.delete(e.pointerId), pointercancel: e => this.owner.delete(e.pointerId), touchstart: e => e.preventDefault(), contextmenu: e => e.preventDefault() };
-    for (const k in this.ev) canvas.addEventListener(k, this.ev[k], { passive: false }); this.onSize = () => this.resize(); addEventListener('resize', this.onSize); this.resize();
+    for (const k in this.ev) canvas.addEventListener(k, this.ev[k], { passive: false }); this.onSize = () => this.resize(); addEventListener('resize', this.onSize); window.visualViewport?.addEventListener('resize', this.onSize); this.resize();
     const loop = () => { if (this.dead) return; this.raf = requestAnimationFrame(loop); const t = now(); if (this.low && t - this.last < 28) return; this.draw(t); }; loop();
   }
-  stop() { this.dead = true; cancelAnimationFrame(this.raf); removeEventListener('resize', this.onSize); for (const k in this.ev) this.canvas.removeEventListener(k, this.ev[k]); }
+  stop() { this.dead = true; cancelAnimationFrame(this.raf); removeEventListener('resize', this.onSize); window.visualViewport?.removeEventListener('resize', this.onSize); for (const k in this.ev) this.canvas.removeEventListener(k, this.ev[k]); }
   rearm() { this.weapon = 'FUZIL'; this.mag = {}; this.res = {}; this.nades = {}; for (const w of Object.values(WEAPONS)) { this.mag[w.id] = w.mag; this.res[w.id] = w.reserve; } for (const n of Object.values(NADES)) this.nades[n.id] = n.perLife; this.reloadEnd = 0; this.blindMs = 0; this.spread = 0; this.thrown = (this.thrown ?? []).filter(g => !g.mine); }
   resize() {
     const cv = this.canvas, W = this.W = cv.clientWidth, H = this.H = cv.clientHeight, k = this.k = Math.min(devicePixelRatio || 1, this.low ? 1 : 2); cv.width = Math.round(W * k); cv.height = Math.round(H * k); this.S = H / 720;
     const cs = getComputedStyle(document.documentElement), pad = s => parseFloat(cs.getPropertyValue(s)) || 0; this.padL = pad('--sl'); this.padR = pad('--sr');
-    const u = Math.min(1, H / 340, W / 640), l = this.padL, r = W - this.padR, put = (b, x, y, w, h = w) => { this.rects[b] = { l: x - w * u / 2, t: y - h * u / 2, r: x + w * u / 2, b: y + h * u / 2, x, y, w: w * u }; };
+    const u = Math.min(1, H / 340, W / 640); document.documentElement.style.setProperty('--u', u); const l = this.padL, r = W - this.padR, put = (b, x, y, w, h = w) => { this.rects[b] = { l: x - w * u / 2, t: y - h * u / 2, r: x + w * u / 2, b: y + h * u / 2, x, y, w: w * u }; };
     put('fogo', r - 74 * u, H - 148 * u, 100); put('troca', r - 52 * u, H - 50 * u, 72, 56); put('recarrega', r - 132 * u, H - 50 * u, 60, 56); put('mira', r - 52 * u, H - 240 * u, 60);
     put('EXPLOSIVA', l + 48 * u, H - 250 * u, 60); put('FLASH', l + 48 * u, H - 182 * u, 60); put('SMOKE', l + 48 * u, H - 114 * u, 60); put('fogo2', l + 132 * u, H - 148 * u, 80); put('sair', l + 40 * u, 30 * u, 44, 40); put('denovo', W / 2 - 100 * u, H - 50 * u, 180, 54); put('fechar', W / 2 + 100 * u, H - 50 * u, 180, 54);
   }
@@ -175,7 +175,7 @@ export class Game {
     if (t < this.alertUntil && this.alive) { const y = H * 0.27; this.rect(x - 230 * S, y - 40 * S, x + 230 * S, y + 16 * S, 'rgba(184,50,31,.87)'); this.text(this.alert, x, y, 42 * S, WHITE, 'center'); } else if (t < this.bannerUntil) this.text(this.banner, x, H * 0.27, 50 * S, YELLOW, 'center');
     if (!this.alive) { this.rect(0, H * 0.34, W, H * 0.62, 'rgba(16,20,30,.8)'); this.text(`ELIMINADO POR ${this.killedBy.toUpperCase()}`, x, H * 0.46, 58 * S, RED, 'center'); this.text(`volta em ${Math.ceil((me?.respawn ?? 0) / 1000)}`, x, H * 0.55, 38 * S, WHITE, 'center'); }
     const warn = !this.linkUp ? 'SEM CONEXÃO - TENTANDO VOLTAR...' : this.eyes.error ?? (this.eyes.mode ? null : 'PREPARANDO O RECONHECIMENTO...'); if (warn) { this.rect(x - 360 * S, 100 * S, x + 360 * S, 146 * S, this.eyes.error || !this.linkUp ? 'rgba(184,50,31,.93)' : DARK); this.text(warn, x, 133 * S, 28 * S, WHITE, 'center'); }
-    if (!this.session) this.text(`${Math.round(1000 / this.frameMs)} fps  detector ${this.eyes.mode || '-'} ${Math.round(this.eyes.ms)} ms${this.low ? '  leve' : ''}`, this.rects.sair.r + 12 * S, 36 * S, 22 * S, SOFT);
+    if (!this.session) this.text(`${Math.round(1000 / this.frameMs)} fps  detector ${this.eyes.mode || '-'} ${Math.round(this.eyes.ms)} ms${this.low ? '  leve' : ''}`, this.rects.sair.r + this.rects.sair.w + 20 * S, 36 * S, 22 * S, SOFT);
   }
   results(s) {
     const { S, W, H } = this, x = W / 2, won = s.winner === this.session.me, l = x - 380 * S, r = x + 380 * S; let y = 180 * S; this.rect(0, 0, W, H, 'rgba(16,20,30,.85)'); this.text(s.winner === 0 ? 'EMPATE' : won ? 'VITÓRIA!' : 'DERROTA', x, 110 * S, 96 * S, won ? YELLOW : s.winner === 0 ? WHITE : RED, 'center');

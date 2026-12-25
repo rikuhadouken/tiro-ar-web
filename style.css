@@ -4,6 +4,10 @@
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #141A26; color: #fff; font: 20px/1.2 Jersey, monospace; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 video, canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
 canvas { touch-action: none; }
+@supports (height: 100dvh) { video, canvas { height: 100dvh; bottom: auto; } }
+#cheia { position: fixed; z-index: 2; left: calc(24px + var(--sl)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 14px; font: 22px Jersey, monospace; color: #fff; background: #1C2230; border: 3px solid; border-color: rgba(255, 255, 255, .32) rgba(0, 0, 0, .4) rgba(0, 0, 0, .4) rgba(255, 255, 255, .32); border-radius: 0; touch-action: manipulation; }
+#cheia svg { width: 22px; height: 22px; fill: currentColor; shape-rendering: crispEdges; } #cheia .fecha, #cheia.on .abre, #cheia[hidden] { display: none; } #cheia.on .fecha { display: inline; } #cheia:focus-visible { outline: 3px solid var(--ouro); }
+.jogo #cheia { left: calc(var(--sl) + 70px * var(--u, 1)); top: calc(10px * var(--u, 1)); bottom: auto; width: calc(44px * var(--u, 1)); height: calc(40px * var(--u, 1)); min-height: 0; padding: 0; justify-content: center; background: rgba(28, 34, 48, .6); } .jogo #cheia span { display: none; }
 .jogo video, .jogo canvas { display: block; }
 .menu { background: #141A26 url(img/menu.jpg) left center / cover; }
 #app { height: 100%; } .jogo #app, #vire { display: none; }
@@ -23,5 +27,6 @@ dialog { margin: auto; width: min(460px, 90vw); max-height: 92vh; overflow: auto
 @media (orientation: portrait) {
   .menu { background-size: auto 44vh; background-position: 12% 0; background-repeat: no-repeat; } header { left: 20px; top: calc(14px + env(safe-area-inset-top, 0px)); }
   main { left: 0; right: 0; width: auto; top: 34vh; padding: 16px 20px calc(24px + env(safe-area-inset-bottom, 0px)); background: rgba(20, 26, 38, .94); }
+  .menu #cheia { left: auto; right: 16px; top: calc(16px + env(safe-area-inset-top, 0px)); bottom: auto; } .menu #cheia span { display: none; }
   .jogo #vire { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #141A26; text-align: center; } #vire small { font-size: 18px; color: #C9D2E0; } #vire b { font-size: 40px; font-weight: 400; color: var(--ouro); }
 }

@@ -48,7 +48,20 @@ async function camera() {
   if (stream?.active && stream.getVideoTracks()[0]?.readyState === 'live') return; const weak = (navigator.deviceMemory ?? 4) <= 2 || (navigator.hardwareConcurrency ?? 4) <= 4 && /Android/.test(navigator.userAgent);
   stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: weak ? 640 : 1280 }, height: { ideal: weak ? 480 : 720 }, frameRate: { ideal: 30 } } }); video.srcObject = stream; await video.play().catch(() => {});
 }
-async function full() { try { const d = document.documentElement; if (!document.fullscreenElement && d.requestFullscreen && matchMedia('(pointer:coarse)').matches) await d.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation?.lock?.('landscape'); } catch { /* o iPhone não permite; o aviso de virar resolve */ } }
+const root = document.documentElement, isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement), canFull = () => !!(root.requestFullscreen || root.webkitRequestFullscreen);
+async function goFull() { await (root.requestFullscreen ? root.requestFullscreen({ navigationUI: 'hide' }) : root.webkitRequestFullscreen()); }
+const lock = async () => { try { await screen.orientation?.lock?.('landscape'); } catch { /* o iPhone não permite; o aviso de virar resolve */ } };
+async function full() { try { if (!isFull() && canFull() && matchMedia('(pointer:coarse)').matches) await goFull(); } catch { /* sem toque recente; sobra o botão */ } await lock(); }
+// ---------- botão de tela cheia ----------
+const cheia = $('#cheia'), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || (matchMedia('(display-mode: fullscreen)').matches && !isFull());
+cheia.hidden = installed; // aberto pelo ícone da Tela de Início já ocupa tudo
+const drawFull = () => { cheia.classList.toggle('on', isFull()); cheia.ariaLabel = isFull() ? 'Sair da tela cheia' : 'Tela cheia'; cheia.querySelector('span').textContent = isFull() ? 'SAIR DA TELA CHEIA' : 'TELA CHEIA'; };
+for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, () => { drawFull(); game?.resize(); });
+cheia.onclick = async () => {
+  if (isFull()) { (document.exitFullscreen ?? document.webkitExitFullscreen).call(document); return; }
+  if (canFull()) { try { await goFull(); await lock(); return; } catch { /* mostra a alternativa */ } }
+  box('Este navegador não deixa um site ocupar a tela toda. Para jogar em tela cheia:\n1. Toque em Compartilhar (o quadrado com a seta para cima).\n2. Toque em Adicionar à Tela de Início.\n3. Abra o Tiro AR pelo ícone novo.', 'Tela cheia no iPhone');
+};
 async function awake() { try { wake = await navigator.wakeLock?.request('screen'); } catch { /* sem suporte */ } }
 document.addEventListener('visibilitychange', () => { if (document.hidden || !stream) return; awake(); unlock(); camera().catch(() => {}); });
 
