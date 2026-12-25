@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Tiro AR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="description" content="Jogo de tiro em que o cenário é a câmera do celular. Abra o link, chame os amigos e jogue.">
+<meta name="theme-color" content="#141A26">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tiro AR">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:title" content="Tiro AR">
+<meta property="og:description" content="O mundo real é o mapa. Entra na minha sala!">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/icone192.png">
+<link rel="apple-touch-icon" href="img/icone180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="menu">
+<video playsinline muted autoplay></video>
+<canvas></canvas>
+<div id="app"></div>
+<div id="vire"><b>VIRE O CELULAR</b><span>O jogo é com ele deitado</span><small>Não girou? Desligue a trava de rotação do celular.</small></div>
+<noscript>Ative o JavaScript para jogar.</noscript>
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
