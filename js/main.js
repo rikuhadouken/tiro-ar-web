@@ -12,6 +12,8 @@ const me = () => ({ name: cleanName(get('nome')), shirt: SHIRTS[get('cor')] !== 
 
 // ---------- peças ----------
 function el(tag, cls, text, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; e.append(...kids); return e; }
+// chaves de propósito: um onkeydown que devolve false cancela a tecla e impede de digitar
+const onEnter = (i, f) => i.addEventListener('keydown', e => { if (e.key === 'Enter') f(); });
 const btn = (s, cls, f) => { const b = el('button', 'btn ' + cls, s); b.onclick = () => { unlock(); play('troca', 0.5, 1.3); f(); }; return b; };
 function page(name, title, sub, ...items) { screen_ = name; document.body.className = 'menu'; app.replaceChildren(el('header', '', '', el('h1', '', title), el('p', '', sub)), el('main', '', '', ...items)); app.querySelector('main').scrollTop = 0; }
 function box(text, title, acts = [['OK', () => {}]]) { const d = el('dialog', '', '', ...(title ? [el('h2', '', title)] : []), ...text.split('\n').map(t => el('p', '', t)), el('div', 'row', '', ...acts.map(([s, f]) => btn(s, 'cinza', () => { d.close(); d.remove(); f(); })))); d.oncancel = e => e.preventDefault(); document.body.append(d); d.showModal(); }
@@ -19,7 +21,7 @@ function shirts(sel, taken, pick) { const r = el('div', 'shirts'); for (const s 
 
 // ---------- menus ----------
 function menu(code = readCode(location.hash)) {
-  const nome = el('input'); nome.placeholder = 'Jogador'; nome.maxLength = 12; nome.value = get('nome') ?? ''; nome.ariaLabel = 'Seu nome'; nome.oninput = () => set('nome', nome.value); nome.onkeydown = e => e.key === 'Enter' && nome.blur();
+  const nome = el('input'); nome.placeholder = 'Jogador'; nome.maxLength = 12; nome.value = get('nome') ?? ''; nome.ariaLabel = 'Seu nome'; nome.oninput = () => set('nome', nome.value); onEnter(nome, () => nome.blur());
   const cor = el('div'), draw = () => cor.replaceChildren(shirts(me().shirt, [], s => { set('cor', s); draw(); })); draw();
   page('menu', 'TIRO AR', 'O mundo real é o mapa', el('label', '', 'SEU NOME'), nome, el('label', '', 'COR DA SUA CAMISETA'), cor, ...(code ? [btn(`ENTRAR NA SALA ${code}`, 'azul grande', () => ready(() => enter(code)))] : []), btn('CRIAR SALA', code ? 'cinza' : 'verde', () => ready(host)), ...(code ? [] : [btn('ENTRAR NUMA SALA', 'azul', join)]), el('div', 'row', '', btn('TREINO', 'marrom', () => ready(() => start(null))), btn('COMO JOGAR', 'cinza', help)));
 }
@@ -28,7 +30,7 @@ function help() {
   page('ajuda', 'COMO JOGAR', 'Para Android e iPhone', ...t.flatMap(([a, b]) => [el('h2', '', a), el('p', '', b)]), btn('VOLTAR', 'cinza', () => menu()));
 }
 function join() {
-  const c = el('input'); c.placeholder = 'Código'; c.maxLength = 60; c.autocapitalize = 'characters'; c.autocomplete = 'off'; c.spellcheck = false; c.ariaLabel = 'Código da sala'; const go = () => { const k = readCode(c.value); k ? ready(() => enter(k)) : box('Código inválido. São 5 letras e números.'); }; c.onkeydown = e => e.key === 'Enter' && go();
+  const c = el('input'); c.placeholder = 'Código'; c.maxLength = 60; c.autocapitalize = 'characters'; c.autocomplete = 'off'; c.spellcheck = false; c.ariaLabel = 'Código da sala'; const go = () => { const k = readCode(c.value); k ? ready(() => enter(k)) : box('Código inválido. São 5 letras e números.'); }; onEnter(c, go);
   page('entrar', 'ENTRAR', 'Peça o código para quem criou a sala', el('label', '', 'CÓDIGO DA SALA'), c, btn('ENTRAR', 'azul', go), btn('VOLTAR', 'cinza', () => menu()));
 }
 
