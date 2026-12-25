@@ -2,6 +2,7 @@ import { SHIRTS, R, cleanName, readCode } from './core.js';
 import { Host, Guest } from './net.js';
 import { Motion, Eyes } from './eyes.js';
 import { Game } from './game.js';
+import { Torch } from './torch.js';
 import { unlock, play } from './sfx.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), video = $('video'), canvas = $('canvas'), mem = {};
@@ -9,6 +10,10 @@ const get = k => { try { return localStorage[k]; } catch { return mem[k]; } }, s
 const motion = new Motion(); let session = null, game = null, eyes = null, stream = null, lobbyKey = '', wake = null, screen_ = '';
 const token = () => { if (!get('id')) set('id', Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')); return get('id'); };
 const me = () => ({ name: cleanName(get('nome')), shirt: SHIRTS[get('cor')] !== undefined ? get('cor') : 'VERMELHO', token: token() });
+const torch = new Torch(() => stream?.getVideoTracks()[0]);
+// sala em andamento, para voltar se o navegador recarregar a página
+const lastRoom = () => { try { const s = JSON.parse(get('sala')); return Date.now() - s.at < 120000 ? s : null; } catch { return null; } };
+let savedAt = 0; function saveRoom() { if (!session || Date.now() - savedAt < 1500) return; savedAt = Date.now(); set('sala', JSON.stringify(session.isHost ? { at: savedAt, host: session.saved(), code: session.code } : { at: savedAt, code: session.code })); }
 
 // ---------- peças ----------
 function el(tag, cls, text, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; e.append(...kids); return e; }
@@ -23,10 +28,11 @@ function shirts(sel, taken, pick) { const r = el('div', 'shirts'); for (const s 
 function menu(code = readCode(location.hash)) {
   const nome = el('input'); nome.placeholder = 'Jogador'; nome.maxLength = 12; nome.value = get('nome') ?? ''; nome.ariaLabel = 'Seu nome'; nome.oninput = () => set('nome', nome.value); onEnter(nome, () => nome.blur());
   const cor = el('div'), draw = () => cor.replaceChildren(shirts(me().shirt, [], s => { set('cor', s); draw(); })); draw();
-  page('menu', 'TIRO AR', 'O mundo real é o mapa', el('label', '', 'SEU NOME'), nome, el('label', '', 'COR DA SUA CAMISETA'), cor, ...(code ? [btn(`ENTRAR NA SALA ${code}`, 'azul grande', () => ready(() => enter(code)))] : []), btn('CRIAR SALA', code ? 'cinza' : 'verde', () => ready(host)), ...(code ? [] : [btn('ENTRAR NUMA SALA', 'azul', join)]), el('div', 'row', '', btn('TREINO', 'marrom', () => ready(() => start(null))), btn('COMO JOGAR', 'cinza', help)));
+  const back = lastRoom(); if (back) code = null;
+  page('menu', 'TIRO AR', 'O mundo real é o mapa', ...(back ? [btn(`VOLTAR PARA A SALA ${back.code}`, 'azul grande', () => ready(() => back.host ? host(back.host) : enter(back.code)))] : []), el('label', '', 'SEU NOME'), nome, el('label', '', 'SUA COR'), cor, ...(code ? [btn(`ENTRAR NA SALA ${code}`, 'azul grande', () => ready(() => enter(code)))] : []), btn('CRIAR SALA', code ? 'cinza' : 'verde', () => ready(() => host())), ...(code ? [] : [btn('ENTRAR NUMA SALA', 'azul', join)]), el('div', 'row', '', btn('TREINO', 'marrom', () => ready(() => start(null))), btn('COMO JOGAR', 'cinza', help)));
 }
 function help() {
-  const t = [['1. UM CELULAR POR PESSOA', 'Um cria a sala e manda o link ou mostra o QR Code. Os outros abrem no Chrome ou no Safari. Funciona no Wi-Fi e no 4G; no mesmo Wi-Fi é mais garantido.'], ['2. MIRE DE VERDADE', 'Celular deitado. Aponte a câmera para o adversário: a mira fica vermelha em cima dele. Na cabeça dói mais.'], ['3. GRANADAS', 'Explosiva: acerta quem estiver perto do ponto mirado. Flash: cega quem estiver olhando, então vire a câmera. Smoke: esconde você na tela dos outros.'], ['4. CAMISETA', 'Com 3 ou mais pessoas, cada um veste e escolhe uma cor bem diferente. É assim que o jogo sabe quem é quem.'], ['TELA CHEIA NO IPHONE', 'No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início.'], ['CUIDADO', 'Olhe por onde anda. Nada de rua, escada ou piscina. Jogue só com quem topou brincar.']];
+  const t = [['1. UM CELULAR POR PESSOA', 'Um cria a sala e manda o link ou mostra o QR Code. Os outros abrem no Chrome ou no Safari. Funciona no Wi-Fi e no 4G; no mesmo Wi-Fi é mais garantido.'], ['2. MIRE DE VERDADE', 'Celular deitado. Aponte a câmera para o adversário: a mira fica vermelha em cima dele. Na cabeça dói mais.'], ['3. GRANADAS', 'Explosiva: acerta quem estiver perto do ponto mirado. Flash: cega quem estiver olhando, então vire a câmera. Smoke: esconde você na tela dos outros.'], ['4. COM 3 OU MAIS', 'No começo da partida, todos apontam o celular para o mesmo lado e ficam parados até o fim da contagem. Depois os celulares avisam uns aos outros para onde apontam, e o jogo sabe quem é quem. Um ? em cima da pessoa quer dizer que ele ainda está em dúvida.'], ['TELA CHEIA NO IPHONE', 'No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início.'], ['CUIDADO', 'Olhe por onde anda. Nada de rua, escada ou piscina. Jogue só com quem topou brincar.']];
   page('ajuda', 'COMO JOGAR', 'Para Android e iPhone', ...t.flatMap(([a, b]) => [el('h2', '', a), el('p', '', b)]), btn('VOLTAR', 'cinza', () => menu()));
 }
 function join() {
@@ -69,12 +75,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden || !st
 const ui = {
   onReady(code) { if (screen_ === 'sala') lobby(code); },
   onState(s) {
+    saveRoom();
     if (s.phase === 'JOGANDO' && !game) start(session); if (game) { if (eyes) eyes.active = s.phase === 'JOGANDO'; game.onState(s); return; }
     const key = s.players.map(p => p.id + p.name + p.shirt + p.online).join() + session?.me; if (screen_ !== 'sala' || key === lobbyKey) return; lobbyKey = key; people(s);
   },
   onEvent(m) { if (game) game.onEvent(m); }, onLink(up) { if (game) game.linkUp = up; else if (screen_ === 'sala') { lobbyKey = ''; $('#dica').textContent = up ? '' : 'Conexão caiu, tentando voltar...'; } }, onEnd(why) { quit(); box(why); },
 };
-function host() { session = new Host(me(), ui); lobby(); }
+function host(saved) { session = new Host(me(), ui, saved); lobby(); }
 function enter(code) { session = new Guest(code, me(), ui); lobby(); }
 function lobby(code) {
   lobbyKey = ''; const h = session?.isHost ?? true, top = [];
@@ -85,20 +92,21 @@ function lobby(code) {
     } else top.push(el('p', '', code === null ? 'Sem conexão com a internet. Tentando de novo...' : 'Criando a sala...'));
   }
   const s = btn('COMEÇAR', 'verde', () => session?.send({ t: 'start' })); s.id = 'comecar'; s.disabled = true; const l = el('div'); l.id = 'lista'; const c = el('div'); c.id = 'cores'; const d = el('p', '', h ? '' : 'Conectando...'); d.id = 'dica';
-  page('sala', 'SALA', h ? 'Peça para os outros entrarem' : 'Esperando o dono começar', ...top, el('label', '', 'JOGADORES'), l, el('label', '', 'SUA CAMISETA'), c, d, ...(h ? [s] : []), btn('SAIR DA SALA', 'vermelho', quit)); if (session?.state) ui.onState(session.state);
+  page('sala', 'SALA', h ? 'Peça para os outros entrarem' : 'Esperando o dono começar', ...top, el('label', '', 'JOGADORES'), l, el('label', '', 'SUA COR'), c, d, ...(h ? [s] : []), btn('SAIR DA SALA', 'vermelho', quit)); if (session?.state) ui.onState(session.state);
 }
+const hex = c => '#' + c.toString(16).padStart(6, '0');
 function people(s) {
-  $('#lista').replaceChildren(...s.players.map(p => { const i = el('i'); i.style.background = '#' + SHIRTS[p.shirt].toString(16).padStart(6, '0'); return el('div', 'jog', '', i, el('span', '', p.name + (p.id === session.me ? ' (você)' : '') + (p.online ? '' : ' - caiu'))); }));
+  $('#lista').replaceChildren(...s.players.map(p => { const i = el('i'); i.style.background = hex(SHIRTS[p.shirt]); return el('div', 'jog', '', i, el('span', '', p.name + (p.id === session.me ? ' (você)' : '') + (p.online ? '' : ' - caiu'))); }));
   const eu = s.players.find(p => p.id === session.me), n = s.players.filter(p => p.online).length; if (eu) $('#cores').replaceChildren(shirts(eu.shirt, s.players.map(p => p.shirt), c => { set('cor', c); session.send({ t: 'shirt', shirt: c }); }));
-  $('#dica').textContent = n < 2 ? 'Falta pelo menos mais um jogador.' : n === 2 ? 'Pronto! Com 2 jogadores a cor não importa.' : 'Vista mesmo a cor escolhida: é assim que o jogo sabe quem é quem.'; const b = $('#comecar'); if (b) b.disabled = n < 2;
+  $('#dica').textContent = n < 2 ? 'Falta pelo menos mais um jogador.' : n === 2 ? 'Pronto! Pode começar.' : 'Pronto! Ao começar, todos apontam o celular para o mesmo lado por 6 segundos. É assim que o jogo sabe quem é quem.'; const b = $('#comecar'); if (b) b.disabled = n < 2;
 }
 
 // ---------- jogo ----------
-function start(s) { screen_ = 'jogo'; document.querySelectorAll('dialog').forEach(d => d.remove()); app.replaceChildren(); document.body.className = 'jogo'; full(); video.style.transform = ''; video.play().catch(() => {}); eyes.active = true; eyes.tracks = []; game = new Game(canvas, eyes, motion, s, z => { video.style.transform = z > 1 ? `scale(${z})` : ''; }, leave); }
+function start(s) { screen_ = 'jogo'; document.querySelectorAll('dialog').forEach(d => d.remove()); app.replaceChildren(); document.body.className = 'jogo'; full(); video.style.transform = ''; video.play().catch(() => {}); eyes.active = true; eyes.tracks = []; game = new Game(canvas, eyes, motion, s, torch, z => { video.style.transform = z > 1 ? `scale(${z})` : ''; }, leave); }
 function leave() { if (!session) { quit(); return; } if (session.state?.phase === 'FIM') { quit(); return; } box(session.isHost ? 'Sair fecha a sala para todo mundo. Sair mesmo?' : 'Sair da partida?', null, [['SAIR', quit], ['FICAR', () => {}]]); }
-function quit() { game?.stop(); game = null; eyes?.close(); session?.stop(); session = null; if (location.hash) history.replaceState(null, '', location.pathname); menu(null); }
+function quit() { set('sala', '');  game?.stop(); game = null; eyes?.close(); session?.stop(); session = null; if (location.hash) history.replaceState(null, '', location.pathname); menu(null); }
 addEventListener('beforeunload', e => { if (session?.isHost && session.state?.players.length > 1) e.preventDefault(); });
-addEventListener('pagehide', () => session?.stop()); addEventListener('hashchange', () => { if (screen_ === 'menu') menu(); });
-window.tiro = { get session() { return session; }, get game() { return game; }, get eyes() { return eyes; }, R };
+addEventListener('pagehide', () => { savedAt = 0; saveRoom(); session?.stop(true); }); addEventListener('pageshow', e => e.persisted && location.reload()); addEventListener('hashchange', () => { if (screen_ === 'menu') menu(); });
+window.tiro = { get session() { return session; }, get game() { return game; }, get eyes() { return eyes; }, motion, R };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 menu();

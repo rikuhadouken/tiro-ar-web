@@ -9,7 +9,7 @@ export const NADES = {
   SMOKE: { id: 'SMOKE', label: 'SMOKE', perLife: 1, fuse: 900 },
 };
 export const SHIRTS = { VERMELHO: 0xD8342C, AZUL: 0x2F62D9, VERDE: 0x2FA24A, AMARELO: 0xF2C230, BRANCO: 0xEDEDED, PRETO: 0x26262B };
-export const R = { version: 1, maxPlayers: 6, maxHp: 100, killsToWin: 10, matchMs: 300000, respawnMs: 4000, protectMs: 2000, smokeMs: 9000, heDamage: 95, flashFull: 3200, flashWeak: 900, reconnectMs: 45000 };
+export const R = { version: 2, maxPlayers: 6, maxHp: 100, killsToWin: 10, matchMs: 300000, respawnMs: 4000, alignMs: 6000, protectMs: 2000, smokeMs: 9000, heDamage: 95, flashFull: 3200, flashWeak: 900, reconnectMs: 120000 };
 const ZONES = { CABECA: 2.5, CORPO: 1, PERNA: 0.7 };
 export const damageAt = (w, z) => Math.floor(w.damage * ZONES[z] + 1e-9);
 const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
@@ -19,17 +19,17 @@ const perLife = () => Object.fromEntries(Object.values(NADES).map(n => [n.id, n.
 
 /** A partida em si, no celular de quem criou a sala. Recebe o relógio de fora para ser testável. */
 export class Match {
-  constructor(emit) { this.emit = emit; this.players = []; this.nextId = 1; this.phase = 'LOBBY'; this.endsAt = 0; this.winner = 0; }
+  constructor(emit) { this.emit = emit; this.players = []; this.nextId = 1; this.phase = 'LOBBY'; this.endsAt = 0; this.goAt = 0; this.winner = 0; }
   get hostId() { return this.players[0]?.id ?? 0; }
   p(id) { return this.players.find(x => x.id === id); }
   join(h, now) {
     if (h.v !== R.version) return { no: 'Versões diferentes do jogo. Recarregue a página nos dois celulares.' };
     const token = String(h.token ?? '').slice(0, 64); if (!token) return { no: 'Não consegui entrar' };
     const o = this.players.find(x => x.token === token);
-    if (o) { o.online = true; o.name = cleanName(h.name); return { id: o.id }; }
+    if (o) { o.online = true; o.name = cleanName(h.name); o.dir = null; return { id: o.id }; }
     if (this.players.length >= R.maxPlayers) return { no: 'Sala cheia' };
     const used = this.players.map(x => x.shirt), want = has(SHIRTS, h.shirt) ? h.shirt : 'AZUL';
-    const p = { id: this.nextId++, name: cleanName(h.name), shirt: used.includes(want) ? Object.keys(SHIRTS).find(s => !used.includes(s)) : want, token, kills: 0, deaths: 0, respawnAt: 0, protectUntil: this.phase === 'JOGANDO' ? now + R.protectMs : 0, smokeUntil: 0, online: true, offlineAt: 0, next: {}, blastFrom: 0, blastUntil: 0 };
+    const p = { id: this.nextId++, name: cleanName(h.name), shirt: used.includes(want) ? Object.keys(SHIRTS).find(s => !used.includes(s)) : want, dir: null, dirAt: 0, token, kills: 0, deaths: 0, respawnAt: 0, protectUntil: this.phase === 'JOGANDO' ? now + R.protectMs : 0, smokeUntil: 0, online: true, offlineAt: 0, next: {}, blastFrom: 0, blastUntil: 0 };
     this.refill(p); this.players.push(p); return { id: p.id };
   }
   refill(p) { p.hp = R.maxHp; p.nades = perLife(); }
@@ -37,16 +37,21 @@ export class Match {
   leave(id) { this.players = this.players.filter(x => x.id !== id); }
   handle(id, m, now) {
     const p = this.p(id); if (!p) return;
-    const live = this.phase === 'JOGANDO';
-    if (m.t === 'shirt') { if (!live && has(SHIRTS, m.shirt) && !this.players.some(x => x.shirt === m.shirt)) p.shirt = m.shirt; }
-    else if (m.t === 'start') { if (id === this.hostId && !live && this.players.filter(x => x.online).length >= 2) this.start(now); }
+    const live = this.phase === 'JOGANDO' && now >= this.goAt;
+    if (m.t === 'shirt') { if (this.phase !== 'JOGANDO' && has(SHIRTS, m.shirt) && !this.players.some(x => x.shirt === m.shirt)) p.shirt = m.shirt; }
+    else if (m.t === 'dir') { if (Number.isFinite(m.y)) { p.dir = m.y; p.dirAt = now; } }
+    else if (m.t === 'start') { if (id === this.hostId && this.phase !== 'JOGANDO' && this.players.filter(x => x.online).length >= 2) this.start(now); }
     else if (m.t === 'shot') { if (live && p.hp > 0 && has(WEAPONS, m.weapon) && has(ZONES, m.zone)) this.shot(p, WEAPONS[m.weapon], m.target, m.zone, now); }
     else if (m.t === 'throw') { if (live && p.hp > 0 && has(NADES, m.nade) && p.nades[m.nade] > 0) this.toss(p, NADES[m.nade], now); }
     else if (m.t === 'blast') { if (live && now >= p.blastFrom && now <= p.blastUntil && Array.isArray(m.hits)) this.blast(p, m.hits, now); }
   }
+  /** Para a sala sobreviver se o navegador recarregar a página de quem a criou. */
+  save(now) { return { phase: this.phase, left: this.endsAt - now, winner: this.winner, nextId: this.nextId, players: this.players }; }
+  restore(s, now) { this.phase = s.phase; this.endsAt = now + s.left; this.winner = s.winner; this.nextId = s.nextId; this.players = s.players.map(p => ({ ...p, online: false, offlineAt: now, respawnAt: 0, protectUntil: now + R.protectMs, smokeUntil: 0, blastUntil: 0, dir: null, next: {} })); }
   start(now) {
-    this.phase = 'JOGANDO'; this.endsAt = now + R.matchMs; this.winner = 0;
-    for (const p of this.players) { this.refill(p); Object.assign(p, { kills: 0, deaths: 0, respawnAt: 0, smokeUntil: 0, blastUntil: 0, protectUntil: now + R.protectMs }); }
+    this.phase = 'JOGANDO'; this.goAt = now + (this.players.length > 2 ? R.alignMs : 0); this.endsAt = this.goAt + R.matchMs; // com 3 ou mais, primeiro todos apontam para o mesmo lado
+    this.winner = 0;
+    for (const p of this.players) { this.refill(p); Object.assign(p, { kills: 0, deaths: 0, respawnAt: 0, smokeUntil: 0, blastUntil: 0, protectUntil: this.goAt + R.protectMs }); }
   }
   shot(p, w, target, zone, now) {
     const next = p.next[w.id] ?? 0; if (now + 5 * w.interval < next) return; // folga: os tiros esperam a prova da câmera e chegam aglomerados
@@ -81,7 +86,7 @@ export class Match {
     if (now >= this.endsAt || this.players.length < 2) this.finish();
   }
   state(now) {
-    return { t: 'state', phase: this.phase, left: this.phase === 'JOGANDO' ? Math.max(0, this.endsAt - now) : 0, winner: this.winner, players: this.players.map(p => ({ id: p.id, name: p.name, shirt: p.shirt, hp: p.hp, kills: p.kills, deaths: p.deaths, respawn: p.hp <= 0 ? Math.max(0, p.respawnAt - now) : 0, safe: now < p.protectUntil, smoke: Math.max(0, p.smokeUntil - now), online: p.online })) };
+    return { t: 'state', phase: this.phase, left: this.phase === 'JOGANDO' ? Math.min(R.matchMs, Math.max(0, this.endsAt - now)) : 0, wait: this.phase === 'JOGANDO' ? Math.max(0, this.goAt - now) : 0, winner: this.winner, players: this.players.map(p => ({ id: p.id, name: p.name, shirt: p.shirt, dir: p.dir !== null && now - p.dirAt < 1500 ? p.dir : null, hp: p.hp, kills: p.kills, deaths: p.deaths, respawn: p.hp <= 0 ? Math.max(0, p.respawnAt - now) : 0, safe: now < p.protectUntil, smoke: Math.max(0, p.smokeUntil - now), online: p.online })) };
   }
 }
 export const byScore = (a, b) => b.kills - a.kills || a.deaths - b.deaths;
@@ -89,10 +94,11 @@ export const byScore = (a, b) => b.kills - a.kills || a.deaths - b.deaths;
 // ---------- mira. Pessoa = {l,t,r,b} de 0 a 1 na imagem ----------
 export const headPart = (p, asp) => clamp(0.14 + (2.6 - (p.b - p.t) / ((p.r - p.l) * asp)) * 0.11, 0.14, 0.34);
 export function zoneAt(p, x, y, asp) {
-  const w = p.r - p.l, h = p.b - p.t, mx = Math.max(w * 0.06, 0.008), my = h * 0.03;
+  const w = p.r - p.l, h = p.b - p.t, mx = Math.max(w * 0.08, 0.01), my = Math.max(h * 0.05, 0.01);
   if (x < p.l - mx || x > p.r + mx || y < p.t - my || y > p.b + my) return null;
   const v = (y - p.t) / h;
-  if (v < headPart(p, asp)) return Math.abs(x - (p.l + p.r) / 2) < w * 0.27 ? 'CABECA' : null;
+  // com os braços esticados segurando o celular, a cabeça não fica no meio: ao lado dela ainda vale como corpo
+  if (v < headPart(p, asp)) return Math.abs(x - (p.l + p.r) / 2) < w * 0.3 ? 'CABECA' : 'CORPO';
   return h / (w * asp) > 1.7 && v > 0.55 ? 'PERNA' : 'CORPO';
 }
 export function iou(a, b) {
@@ -102,24 +108,14 @@ export function iou(a, b) {
 export const blastPower = deg => Math.floor(clamp(1 - deg / 14, 0, 1) * 100);
 export const wrap = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
-// ---------- quem é quem pela camiseta ----------
-export function hsv(c) {
-  const r = (c >> 16 & 255) / 255, g = (c >> 8 & 255) / 255, b = (c & 255) / 255, mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
-  const h = d === 0 ? 0 : mx === r ? 60 * (((g - b) / d + 6) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
-  return [h, mx === 0 ? 0 : d / mx, mx];
-}
-function shirtDistance(rgb, shirt) {
-  const [h, s, v] = hsv(rgb), c01 = x => clamp(x, 0, 1), col = c01((s - 0.18) / 0.25) * c01((v - 0.12) / 0.15);
-  if (shirt === 'BRANCO') return Math.hypot(col, c01((0.75 - v) / 0.4));
-  if (shirt === 'PRETO') return Math.hypot(col * 0.8, c01((v - 0.22) / 0.35));
-  const d = Math.abs(h - hsv(SHIRTS[shirt])[0]); return Math.hypot(Math.min(Math.min(d, 360 - d) / 60, 1.2), 1 - col);
-}
-/** Com um só adversário é ele; com mais, o de camiseta mais parecida. Corpo de eliminado não conta como outro jogador. */
-export function whoIs(rgb, rivals) {
-  let r = null;
-  if (rivals.length <= 1) r = rivals[0] ?? null;
-  else if (rgb >= 0) { const s = rivals.map(p => [p, shirtDistance(rgb, p.shirt)]).sort((a, b) => a[1] - b[1]); if (s[0][1] < 0.75 && s[1][1] - s[0][1] > 0.08) r = s[0][0]; }
-  return r && r.hp > 0 && r.online ? r : null;
+/**
+ * Dá um jogador diferente para cada pessoa, com o menor custo somado. [cost] = uma linha por pessoa, uma coluna por adversário.
+ * Devolve o índice do adversário, ou -1 se a segunda opção estiver a menos de [margin].
+ */
+export function assign(cost, margin) {
+  const n = cost.length, m = cost[0]?.length ?? 0, best = cost.map(() => Array(m + 1).fill(Infinity)), pick = [], used = new Set();
+  const go = (i, sum) => { if (i === n) { for (let k = 0; k < n; k++) best[k][pick[k]] = Math.min(best[k][pick[k]], sum); return; } for (let j = 0; j <= m; j++) { if (j < m && used.has(j)) continue; pick[i] = j; if (j < m) used.add(j); go(i + 1, sum + (j < m ? cost[i][j] : 3.5)); used.delete(j); } };
+  if (m) go(0, 0); return best.map(b => { const s = b.map((v, j) => [v, j]).sort((x, y) => x[0] - y[0]); return !m || s[0][1] === m || s[1][0] - s[0][0] < margin ? -1 : s[0][1]; });
 }
 export const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => CODE_ABC[b & 31]).join('');

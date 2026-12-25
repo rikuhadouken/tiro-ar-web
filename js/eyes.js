@@ -1,5 +1,5 @@
 // Câmera, sensor de giro e acompanhamento das pessoas entre uma detecção e outra.
-import { clamp, headPart, iou, wrap } from './core.js';
+import { clamp, iou, wrap } from './core.js';
 
 /** Para onde a câmera aponta (radianos). Sem sensor fica em zero e o jogo segue sem compensar. */
 export class Motion {
@@ -20,11 +20,12 @@ export class Motion {
 
 export class Eyes {
   constructor(video, motion) {
-    this.video = video; this.motion = motion; this.tracks = []; this.active = false; this.ms = 0; this.mode = ''; this.error = null; this.aspect = 16 / 9; this.focal = 0.78;
+    this.video = video; this.motion = motion; this.tracks = []; this.gone = []; this.active = false; this.ms = 0; this.mode = ''; this.error = null; this.aspect = 16 / 9; this.focal = 0.78;
     this.cv = document.createElement('canvas'); this.cx = this.cv.getContext('2d', { willReadFrequently: true }); this.busy = true; this.runs = 0; this.n = 0; this.last = 0; this.id = 0; this.bad = 0;
     try { this.w = new Worker(new URL('./worker.js', import.meta.url)); } catch { this.error = 'Este navegador não consegue reconhecer pessoas'; return; }
     this.w.onmessage = e => this.back(e.data); this.w.onerror = () => { this.error = 'Este celular é antigo demais para reconhecer pessoas pelo navegador'; };
-    let m = ''; try { m = localStorage.detector ?? ''; } catch { /* sem armazenamento */ } this.w.postMessage({ init: m === 'testando' ? 'cpu' : m || 'medir' }); // 'testando' que sobrou: a página caiu ao experimentar a placa de vídeo
+    let m = ''; try { m = localStorage.detector ?? ''; } catch { /* sem armazenamento */ } const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // no iPhone a placa de vídeo pesa na memória e o Safari pode recarregar a página
+    this.w.postMessage({ init: m === 'testando' || ios ? 'cpu' : m || 'medir' }); // 'testando' que sobrou: a página caiu ao experimentar a placa de vídeo
   }
   back(m) {
     if (m.testing) { this.save('testando'); return; }
@@ -46,7 +47,7 @@ export class Eyes {
     // o detector trabalha num quadrado e deforma o que não for: a imagem inteira vai com faixas pretas
     let c = this.nextCrop(this.dir); if (c.r - c.l === 1) { const q = Math.max(W, H), x = q / W / 2, y = q / H / 2; c = { l: 0.5 - x, t: 0.5 - y, r: 0.5 + x, b: 0.5 + y }; } this.crop = c;
     const w = 320, h = 320, kx = w / (c.r - c.l), ky = h / (c.b - c.t); if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
-    this.cx.fillStyle = '#000'; this.cx.fillRect(0, 0, w, h); const l = Math.max(0, c.l), t0 = Math.max(0, c.t), r = Math.min(1, c.r), b = Math.min(1, c.b); this.cx.drawImage(v, l * W, t0 * H, (r - l) * W, (b - t0) * H, (l - c.l) * kx, (t0 - c.t) * ky, (r - l) * kx, (b - t0) * ky); const d = this.cx.getImageData(0, 0, w, h); this.img = new Uint8ClampedArray(d.data); this.w.postMessage({ id: this.id, w, h, px: d.data.buffer }, [d.data.buffer]);
+    this.cx.fillStyle = '#000'; this.cx.fillRect(0, 0, w, h); const l = Math.max(0, c.l), t0 = Math.max(0, c.t), r = Math.min(1, c.r), b = Math.min(1, c.b); this.cx.drawImage(v, l * W, t0 * H, (r - l) * W, (b - t0) * H, (l - c.l) * kx, (t0 - c.t) * ky, (r - l) * kx, (b - t0) * ky); const d = this.cx.getImageData(0, 0, w, h); this.w.postMessage({ id: this.id, w, h, px: d.data.buffer }, [d.data.buffer]);
   }
   shifted(k, d) { const dx = -wrap(d.yaw - k.yaw) * Math.cos(d.pitch) * this.focal, dy = (d.pitch - k.pitch) * this.focal * this.aspect; return { ...k.p, l: k.p.l + dx, r: k.p.r + dx, t: k.p.t + dy, b: k.p.b + dy }; }
   /** Só quem apareceu na última imagem em que deveria aparecer: quem entrou atrás da parede sai daqui na hora. */
@@ -64,22 +65,16 @@ export class Eyes {
     const c = this.crop, d = this.dir; let old = this.tracks.map(k => [k, this.shifted(k, d)]); const out = [], e = 0.012;
     for (const p of found) {
       if (out.some(o => iou(o.p, p) > 0.5)) continue;
-      const m = old.filter(x => iou(x[1], p) > 0.15).sort((x, y) => iou(y[1], p) - iou(x[1], p))[0], o = m?.[1]; old = old.filter(x => iou(x[1], p) <= 0.15);
+      const m = old.filter(x => iou(x[1], p) > 0.15).sort((x, y) => iou(y[1], p) - iou(x[1], p))[0], o = m?.[1]; old = old.filter(x => x !== m && iou(x[1], p) <= 0.5); // só a própria: a pessoa ao lado continua sendo outra
       if (o) { if (c.l > 0 && p.l < c.l + e) p.l = Math.min(p.l, o.l); if (c.t > 0 && p.t < c.t + e) p.t = Math.min(p.t, o.t); if (c.r < 1 && p.r > c.r - e) p.r = Math.max(p.r, o.r); if (c.b < 1 && p.b > c.b - e) p.b = Math.max(p.b, o.b); }
-      p.rgb = this.shirt(p); out.push({ p, t: this.shotAt, yaw: d.yaw, pitch: d.pitch, miss: 0, solid: p.score >= 0.55 || !!m }); // detecção fraca e isolada pode ser uma mancha na parede
+      const tag = p.tag = m?.[0].tag ?? this.known(p, d) ?? { id: 0, d: {}, n: 0 }; out.push({ p, tag, t: this.shotAt, yaw: d.yaw, pitch: d.pitch, miss: 0, solid: p.score >= 0.55 || !!m }); // detecção fraca e isolada pode ser uma mancha na parede
     }
     const max = clamp(Math.max(60, this.ms * 1.6) * 3.5, 350, 1000); // sumiu de uma imagem que mostrava o lugar dela: na segunda vez, esquece. Pessoa pequena na imagem inteira não conta, porque ali o detector falha mesmo.
     for (const [k, b] of old) { const w = Math.min(b.r, c.r) - Math.max(b.l, c.l), h = Math.min(b.b, c.b) - Math.max(b.t, c.t); if (w > 0 && h > 0 && w * h > 0.7 * (b.r - b.l) * (b.b - b.t) && (b.b - b.t) / (c.b - c.t) > 0.25) k.miss++; }
-    this.tracks = out.concat(old.map(x => x[0]).filter(k => k.miss < 2 && this.shotAt - k.t < max));
+    const keep = old.map(x => x[0]).filter(k => k.miss < 2 && this.shotAt - k.t < max && !out.some(o => o.tag === k.tag)); this.gone = this.gone.concat(old.map(x => x[0]).filter(k => k.tag.id && !keep.includes(k))).filter(k => this.shotAt - k.t < 2000 && !out.some(o => o.tag === k.tag));
+    this.tracks = out.concat(keep);
   }
-  /** Cor mediana do peito, na mesma imagem que o detector viu. */
-  shirt(p) {
-    const c = this.crop, w = this.cv.width, h = this.cv.height, head = headPart(p, this.aspect), R = [], G = [], B = [];
-    for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
-      const x = (p.l + p.r) / 2 + (p.r - p.l) * 0.2 * (i - 3.5) / 3.5, y = p.t + (p.b - p.t) * (head + 0.12 + 0.2 * j / 7), o = (clamp(Math.floor((y - c.t) / (c.b - c.t) * h), 0, h - 1) * w + clamp(Math.floor((x - c.l) / (c.r - c.l) * w), 0, w - 1)) * 4;
-      R.push(this.img[o]); G.push(this.img[o + 1]); B.push(this.img[o + 2]);
-    }
-    const m = a => a.sort((x, y) => x - y)[32]; return m(R) << 16 | m(G) << 8 | m(B);
-  }
+  /** Reapareceu perto de onde sumiu há pouco (espiou de trás da parede): continua sendo a mesma pessoa. */
+  known(p, d) { const c = this.gone.map(k => { const b = this.shifted(k, d); return [k.tag, Math.hypot((b.l + b.r - p.l - p.r) / 2, (b.t + b.b - p.t - p.b) / 2 / this.aspect) / (p.r - p.l)]; }).filter(x => x[1] < 1).sort((x, y) => x[1] - y[1]); return c.length === 1 || c[1]?.[1] > c[0]?.[1] * 2 ? c[0][0] : null; }
   close() { this.active = false; this.tracks = []; }
 }

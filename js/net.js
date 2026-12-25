@@ -4,9 +4,9 @@ const PREFIX = 'tiroar-v1-', now = () => performance.now();
 
 /** Quem criou a sala: roda a partida e fala com todos. */
 export class Host {
-  constructor(me, ui) {
-    this.ui = ui; this.isHost = true; this.ping = 0; this.links = new Map(); this.code = newCode();
-    this.match = new Match(m => this.cast(m)); this.me = this.match.join({ ...me, v: R.version }, now()).id;
+  constructor(me, ui, saved) {
+    this.ui = ui; this.isHost = true; this.ping = 0; this.links = new Map(); this.code = saved?.code ?? newCode(); this.keep = !!saved; this.beatAt = now();
+    this.match = new Match(m => this.cast(m)); if (saved) this.match.restore(saved.match, now()); this.me = this.match.join({ ...me, v: R.version }, now()).id;
     this.open(); this.timer = setInterval(() => this.tick(), 200); setTimeout(() => !this.dead && this.share(), 0);
   }
   open() {
@@ -16,7 +16,8 @@ export class Host {
     p.on('disconnected', () => { if (!this.dead && !p.destroyed) setTimeout(() => { if (!this.dead && !p.destroyed && p.disconnected) p.reconnect(); }, 2000); });
     p.on('error', e => {
       if (this.dead) return;
-      if (e.type === 'unavailable-id' && !this.ready) { this.code = newCode(); p.destroy(); this.open(); }
+      if (e.type === 'unavailable-id' && !this.ready && this.keep) { p.destroy(); setTimeout(() => !this.dead && this.open(), 2500); } // o servidor ainda guarda o código da página que caiu
+      else if (e.type === 'unavailable-id' && !this.ready) { this.code = newCode(); p.destroy(); this.open(); }
       else if (!this.ready) { p.destroy(); this.ui.onReady?.(null); setTimeout(() => !this.dead && !this.ready && this.open(), 4000); }
     });
   }
@@ -38,11 +39,15 @@ export class Host {
     else { this.match.handle(l.id, m, t); if (m.t === 'shirt') this.share(); }
   }
   gone(l) { if (!this.links.delete(l.c)) return; if (l.id) { this.match.disconnected(l.id, now()); this.share(); } }
-  tick() { const t = now(); for (const l of [...this.links.values()]) if (t - l.seen > 7000) { l.c.close(); this.gone(l); } this.match.tick(t); this.share(); }
+  tick() {
+    const t = now(); if (t - this.beatAt > 2500) for (const l of this.links.values()) l.seen = t; this.beatAt = t; // este celular é que ficou pausado: não derruba ninguém por isso
+    for (const l of [...this.links.values()]) if (t - l.seen > 12000) { l.c.close(); this.gone(l); } this.match.tick(t); this.share(); }
   share() { this.cast(this.match.state(now())); }
   cast(m) { for (const l of this.links.values()) if (l.id) send(l.c, m); if (m.t === 'state') this.state = m; m.t === 'state' ? this.ui.onState(m) : this.ui.onEvent(m); }
-  send(m) { this.match.handle(this.me, m, now()); if (m.t !== 'shot') this.share(); }
-  stop() { this.dead = true; clearInterval(this.timer); for (const l of this.links.values()) send(l.c, { t: 'closed' }); setTimeout(() => this.peer.destroy(), 300); }
+  send(m) { this.match.handle(this.me, m, now()); if (m.t !== 'shot' && m.t !== 'dir') this.share(); }
+  saved() { return { code: this.code, match: this.match.save(now()) }; }
+  /** [quiet]: a página está sendo fechada ou recarregada; os outros esperam a volta. */
+  stop(quiet) { this.dead = true; clearInterval(this.timer); if (!quiet) for (const l of this.links.values()) send(l.c, { t: 'closed' }); setTimeout(() => this.peer.destroy(), 300); }
 }
 function send(c, m) { try { if (c.open) c.send(m); } catch { /* o aviso de queda chega pelo close */ } }
 
@@ -67,13 +72,14 @@ export class Guest {
     else if (m.t === 'reject') this.fail(String(m.why)); else if (m.t === 'closed') this.fail('Quem criou a sala saiu.');
     else if (m.t === 'state') { this.state = m; this.ui.onState(m); } else this.ui.onEvent(m);
   }
-  lost() { if (this.up) { this.up = false; this.since = now(); this.ui.onLink(false); } }
+  lost() { if (this.up) { this.up = false; this.since = now(); this.ui.onLink(false); this.dial(); } }
   beat() {
-    const t = now(); if (this.up) { send(this.c, { t: 'ping', at: t }); if (t - this.heard > 6000) this.lost(); return; }
-    if (t - this.since > (this.me ? 40000 : 25000)) this.fail(this.me ? 'A conexão com a sala caiu.' : 'Não consegui conectar. Tente colocar os celulares no mesmo Wi-Fi.');
-    else if (t - this.tried > 9000) this.dial();
+    const t = now(), gap = t - (this.beatAt ?? t); this.beatAt = t; if (gap > 2500) { this.heard = Math.max(this.heard ?? 0, t - 3000); this.since += gap; } // voltou de uma pausa do navegador: testa a conexão antes de desistir dela
+    if (this.up) { send(this.c, { t: 'ping', at: t }); if (t - this.heard > 6000) this.lost(); return; }
+    if (t - this.since > (this.me ? 90000 : 30000)) this.fail(this.me ? 'A conexão com a sala caiu.' : 'Não consegui conectar. Tente colocar os celulares no mesmo Wi-Fi.');
+    else if (t - this.tried > 8000) this.dial();
   }
   fail(why) { if (this.dead) return; this.stop(); this.ui.onEnd(why); }
   send(m) { if (this.c) send(this.c, m); }
-  stop() { if (this.dead) return; this.dead = true; clearInterval(this.timer); if (this.c) send(this.c, { t: 'leave' }); const p = this.peer; setTimeout(() => p?.destroy(), 300); }
+  stop(quiet) { if (this.dead) return; this.dead = true; clearInterval(this.timer); if (this.c && !quiet) send(this.c, { t: 'leave' }); const p = this.peer; setTimeout(() => p?.destroy(), 300); }
 }
