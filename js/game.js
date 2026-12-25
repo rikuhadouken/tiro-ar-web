@@ -14,6 +14,7 @@ const WHITE = '#fff', YELLOW = '#FFD640', SOFT = '#C9D2E0', RED = '#FF6B5E', DAR
 export class Game {
   constructor(canvas, eyes, motion, session, onZoom, onExit) {
     Object.assign(this, { canvas, eyes, motion, session, onZoom, onExit }); this.c = canvas.getContext('2d'); this.rects = {}; this.owner = new Map(); this.zoom = 1;
+    this.pending = []; eyes.onSeen = () => this.confirm();
     this.rearm(); this.spread = 0; this.kick = 0; this.swayX = 0; this.swayY = 0; this.lastYaw = 0; this.lastPitch = 0; this.flashGun = -1e4; this.swapAt = -1e4; this.nextFire = 0; this.wasAlive = true; this.lastPhase = session ? null : 'JOGANDO'; this.killedBy = ''; this.linkUp = true;
     this.feed = []; this.nums = []; this.booms = []; this.clouds = new Map(); this.hitAt = -1e4; this.hurtAt = -1e4; this.shake = 0; this.blindMs = 0; this.alertUntil = 0; this.bannerUntil = 0;
     this.dummy = 100; this.dummyBack = 0; this.tKills = 0; this.tShots = 0; this.tHits = 0; this.frameMs = 16; this.low = false; this.lowSince = 0; this.last = 0; this.seen = []; this.key = false;
@@ -21,7 +22,7 @@ export class Game {
     for (const k in this.ev) canvas.addEventListener(k, this.ev[k], { passive: false }); this.onSize = () => this.resize(); addEventListener('resize', this.onSize); window.visualViewport?.addEventListener('resize', this.onSize); this.resize();
     const loop = () => { if (this.dead) return; this.raf = requestAnimationFrame(loop); const t = now(); if (this.low && t - this.last < 28) return; this.draw(t); }; loop();
   }
-  stop() { this.dead = true; cancelAnimationFrame(this.raf); removeEventListener('resize', this.onSize); window.visualViewport?.removeEventListener('resize', this.onSize); for (const k in this.ev) this.canvas.removeEventListener(k, this.ev[k]); }
+  stop() { this.dead = true; this.eyes.onSeen = null; cancelAnimationFrame(this.raf); removeEventListener('resize', this.onSize); window.visualViewport?.removeEventListener('resize', this.onSize); for (const k in this.ev) this.canvas.removeEventListener(k, this.ev[k]); }
   rearm() { this.weapon = 'FUZIL'; this.mag = {}; this.res = {}; this.nades = {}; for (const w of Object.values(WEAPONS)) { this.mag[w.id] = w.mag; this.res[w.id] = w.reserve; } for (const n of Object.values(NADES)) this.nades[n.id] = n.perLife; this.reloadEnd = 0; this.blindMs = 0; this.spread = 0; this.thrown = (this.thrown ?? []).filter(g => !g.mine); }
   resize() {
     const cv = this.canvas, W = this.W = cv.clientWidth, H = this.H = cv.clientHeight, k = this.k = Math.min(devicePixelRatio || 1, this.low ? 1 : 2); cv.width = Math.round(W * k); cv.height = Math.round(H * k); this.S = H / 720;
@@ -52,11 +53,21 @@ export class Game {
     const t = now(), w = WEAPONS[this.weapon], rifle = w.id === 'FUZIL'; if (!this.alive || !this.playing || this.reloadEnd || t < this.nextFire) return;
     if (!this.mag[w.id]) { this.nextFire = t + 300; play('vazio'); this.reload(); return; }
     this.mag[w.id]--; this.nextFire = t + w.interval; this.flashGun = t; play(rifle ? 'tiro_fuzil' : 'tiro_pistola', 0.9, rnd(0.96, 1.04));
-    this.seen = this.eyes.now(); const a = rnd(0, 6.283), d = this.spread * Math.random() * this.H * 0.05, hit = this.aim(this.W / 2 + Math.cos(a) * d, this.H / 2 + Math.sin(a) * d);
+    this.seen = this.eyes.now(); const a = rnd(0, 6.283), d = this.spread * Math.random() * this.H * 0.05, x = this.W / 2 + Math.cos(a) * d, y = this.H / 2 + Math.sin(a) * d;
     this.kick = Math.min(1.4, this.kick + (rifle ? 0.55 : 0.9)); this.spread = Math.min(1, this.spread + (rifle ? 0.16 : 0.3));
-    if (this.session) this.session.send({ t: 'shot', weapon: w.id, target: hit ? this.who(hit.p)?.id ?? 0 : 0, zone: hit?.zone ?? 'CORPO' }); else { this.tShots++; if (hit) { this.tHits++; this.hurtDummy(damageAt(w, hit.zone), hit.zone === 'CABECA'); } }
+    if (this.aim(x, y)) { this.pending.push({ w, t, x: (x - this.W / 2) / this.dW + 0.5, y: (y - this.H / 2) / this.dH + 0.5, yaw: this.motion.yaw, pitch: this.motion.pitch, tries: 0 }); this.confirm(true); } else this.land(w, null);
     if (!this.mag[w.id]) this.reload();
   }
+  /** O tiro só acerta se a pessoa aparece numa imagem do momento do disparo: não atravessa parede nem câmera tampada. */
+  confirm(early) {
+    const at = this.eyes.shotAt ?? -1e9; this.pending = this.pending.filter(s => {
+      if (at < s.t - 150 || early && at < s.t && !this.eyes.proof(s).length) return true;
+      let best = null; for (const p of this.eyes.proof(s)) { const m = (p.r - p.l) * 0.1, z = zoneAt(p, s.x, s.y, this.eyes.aspect) ?? zoneAt({ ...p, l: p.l - m, r: p.r + m }, s.x, s.y, this.eyes.aspect); if (z && (!best || p.b - p.t > best.p.b - best.p.t)) best = { p, zone: z }; }
+      if (best) { this.land(s.w, best); return false; }
+      if (at >= s.t && ++s.tries >= 2) { this.land(s.w, null); return false; } return true;
+    });
+  }
+  land(w, hit) { if (this.session) this.session.send({ t: 'shot', weapon: w.id, target: hit ? this.who(hit.p)?.id ?? 0 : 0, zone: hit?.zone ?? 'CORPO' }); else { this.tShots++; if (hit) { this.tHits++; this.hurtDummy(damageAt(w, hit.zone), hit.zone === 'CABECA'); } } }
   hurtDummy(d, head) { if (d <= 0 || now() < this.dummyBack) return; this.dummy -= d; const dead = this.dummy <= 0; this.showHit(d, head, dead); if (dead) { this.tKills++; this.dummy = 100; this.dummyBack = now() + 1200; play('eliminou'); } }
   showHit(d, head, dead) { this.hitAt = now(); this.hitHead = head; this.hitKill = dead; this.nums.push({ s: String(d), c: head ? 0xFFD640 : 0xFFFFFF, t: now(), dx: rnd(-30, 30) }); if (this.nums.length > 6) this.nums.shift(); play(head ? 'cabeca' : 'acerto'); }
   who(p) { return whoIs(p.rgb ?? -1, this.rivals); }
@@ -111,6 +122,7 @@ export class Game {
     this.frameMs = this.frameMs * 0.95 + dt * 0.05; if (!this.low) { if (this.frameMs > 27) { this.lowSince ||= t; if (t - this.lowSince > 2500) { this.low = true; this.resize(); } } else this.lowSince = 0; }
   }
   step(t, dt) {
+    this.pending = this.pending.filter(s => { if (t - s.t < 900) return true; this.land(s.w, null); return false; });
     const w = WEAPONS[this.weapon]; if (this.reloadEnd && t >= this.reloadEnd) { const n = Math.min(w.mag - this.mag[w.id], this.res[w.id]); this.mag[w.id] += n; this.res[w.id] = this.session ? this.res[w.id] - n : w.reserve; this.reloadEnd = 0; }
     if (this.held && w.auto) this.fire(); this.kick *= Math.exp(-dt * 11); this.spread = Math.max(0, this.spread - dt * (t - this.flashGun < 220 ? 0.25 : 2.6)); this.shake *= Math.exp(-dt * 6);
     const m = this.motion, dy = wrap(m.yaw - this.lastYaw), dp = m.pitch - this.lastPitch; this.lastYaw = m.yaw; this.lastPitch = m.pitch; this.swayX = clamp(this.swayX - dy * 260, -45, 45) * Math.exp(-dt * 8); this.swayY = clamp(this.swayY + dp * 260, -30, 30) * Math.exp(-dt * 8); this.nadeStep(t);

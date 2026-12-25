@@ -1,5 +1,5 @@
 // Guarda no celular o que é pesado, para não baixar de novo a cada partida. Mudou arquivo de lib/ ou model/: aumente a versão.
-const V = 'tiroar-1', HEAVY = /\/(lib|model|img|snd)\//;
+const V = 'tiroar-2', HEAVY = /\/(lib|model|img|snd)\//;
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('tiroar-') && n !== V).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

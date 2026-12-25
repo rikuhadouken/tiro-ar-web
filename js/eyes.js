@@ -36,19 +36,23 @@ export class Eyes {
     }
     this.bad = 0; this.busy = false; if (m.id !== this.id) return;
     this.runs++; if (this.runs > 2) this.ms = this.ms ? this.ms * 0.85 + m.ms * 0.15 : m.ms;
-    this.merge(m.people.map(p => { const c = this.crop, w = c.r - c.l, h = c.b - c.t, f = v => clamp(v, 0, 1); return { l: c.l + f(p.l) * w, t: c.t + f(p.t) * h, r: c.l + f(p.r) * w, b: c.t + f(p.b) * h, score: p.score }; }).filter(p => p.r - p.l > 0.01 && p.b - p.t > 0.04));
+    this.merge(m.people.map(p => { const c = this.crop, w = c.r - c.l, h = c.b - c.t, f = v => clamp(v, 0, 1); return { l: f(c.l + f(p.l) * w), t: f(c.t + f(p.t) * h), r: f(c.l + f(p.r) * w), b: f(c.t + f(p.b) * h), score: p.score }; }).filter(p => p.r - p.l > 0.01 && p.b - p.t > 0.04)); this.onSeen?.();
   }
   save(m) { try { localStorage.detector = m; } catch { /* sem armazenamento */ } }
   /** Chamado a cada quadro da tela; só trabalha quando dá. */
   step(t) {
     const v = this.video; if (!this.active || this.error || this.busy || v.readyState < 2 || !v.videoWidth || t - this.last < Math.max(60, this.ms * 1.6)) return;
     this.last = t; this.busy = true; this.id++; const W = v.videoWidth, H = v.videoHeight; this.aspect = W / H; this.shotAt = t - 50; this.dir = this.motion.at(this.shotAt);
-    const c = this.crop = this.nextCrop(this.dir), cw = (c.r - c.l) * W, ch = (c.b - c.t) * H, k = 320 / Math.max(cw, ch), w = Math.max(1, Math.round(cw * k)), h = Math.max(1, Math.round(ch * k));
-    if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
-    this.cx.drawImage(v, c.l * W, c.t * H, cw, ch, 0, 0, w, h); const d = this.cx.getImageData(0, 0, w, h); this.img = new Uint8ClampedArray(d.data); this.w.postMessage({ id: this.id, w, h, px: d.data.buffer }, [d.data.buffer]);
+    // o detector trabalha num quadrado e deforma o que não for: a imagem inteira vai com faixas pretas
+    let c = this.nextCrop(this.dir); if (c.r - c.l === 1) { const q = Math.max(W, H), x = q / W / 2, y = q / H / 2; c = { l: 0.5 - x, t: 0.5 - y, r: 0.5 + x, b: 0.5 + y }; } this.crop = c;
+    const w = 320, h = 320, kx = w / (c.r - c.l), ky = h / (c.b - c.t); if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
+    this.cx.fillStyle = '#000'; this.cx.fillRect(0, 0, w, h); const l = Math.max(0, c.l), t0 = Math.max(0, c.t), r = Math.min(1, c.r), b = Math.min(1, c.b); this.cx.drawImage(v, l * W, t0 * H, (r - l) * W, (b - t0) * H, (l - c.l) * kx, (t0 - c.t) * ky, (r - l) * kx, (b - t0) * ky); const d = this.cx.getImageData(0, 0, w, h); this.img = new Uint8ClampedArray(d.data); this.w.postMessage({ id: this.id, w, h, px: d.data.buffer }, [d.data.buffer]);
   }
   shifted(k, d) { const dx = -wrap(d.yaw - k.yaw) * Math.cos(d.pitch) * this.focal, dy = (d.pitch - k.pitch) * this.focal * this.aspect; return { ...k.p, l: k.p.l + dx, r: k.p.r + dx, t: k.p.t + dy, b: k.p.b + dy }; }
-  now() { return this.tracks.map(k => this.shifted(k, this.motion)); }
+  /** Só quem apareceu na última imagem em que deveria aparecer: quem entrou atrás da parede sai daqui na hora. */
+  now() { return this.tracks.filter(k => !k.miss && k.solid).map(k => this.shifted(k, this.motion)); }
+  /** Quem foi visto exatamente na última imagem analisada, na posição correspondente à direção [d]. */
+  proof(d) { return this.tracks.filter(k => k.t === this.shotAt && k.solid).map(k => this.shifted(k, d)); }
   nextCrop(d) {
     this.n++; const a = this.aspect, all = { l: 0, t: 0, r: 1, b: 1 }, near = { l: 0.5 - 0.28 / a, t: 0.22, r: 0.5 + 0.28 / a, b: 0.78 }; // o recorte central enxerga quem está longe
     const far = p => Math.hypot((p.l + p.r) / 2 - 0.5, (p.t + p.b) / 2 - 0.5), b = this.tracks.map(k => this.shifted(k, d)).sort((x, y) => far(x) - far(y))[0];
@@ -60,11 +64,13 @@ export class Eyes {
     const c = this.crop, d = this.dir; let old = this.tracks.map(k => [k, this.shifted(k, d)]); const out = [], e = 0.012;
     for (const p of found) {
       if (out.some(o => iou(o.p, p) > 0.5)) continue;
-      const o = old.filter(x => iou(x[1], p) > 0.15).sort((x, y) => iou(y[1], p) - iou(x[1], p))[0]?.[1]; old = old.filter(x => iou(x[1], p) <= 0.15);
+      const m = old.filter(x => iou(x[1], p) > 0.15).sort((x, y) => iou(y[1], p) - iou(x[1], p))[0], o = m?.[1]; old = old.filter(x => iou(x[1], p) <= 0.15);
       if (o) { if (c.l > 0 && p.l < c.l + e) p.l = Math.min(p.l, o.l); if (c.t > 0 && p.t < c.t + e) p.t = Math.min(p.t, o.t); if (c.r < 1 && p.r > c.r - e) p.r = Math.max(p.r, o.r); if (c.b < 1 && p.b > c.b - e) p.b = Math.max(p.b, o.b); }
-      p.rgb = this.shirt(p); out.push({ p, t: this.shotAt, yaw: d.yaw, pitch: d.pitch });
+      p.rgb = this.shirt(p); out.push({ p, t: this.shotAt, yaw: d.yaw, pitch: d.pitch, miss: 0, solid: p.score >= 0.55 || !!m }); // detecção fraca e isolada pode ser uma mancha na parede
     }
-    const max = clamp(Math.max(60, this.ms * 1.6) * 3.5, 350, 1000); this.tracks = out.concat(old.map(x => x[0]).filter(k => this.shotAt - k.t < max));
+    const max = clamp(Math.max(60, this.ms * 1.6) * 3.5, 350, 1000); // sumiu de uma imagem que mostrava o lugar dela: na segunda vez, esquece. Pessoa pequena na imagem inteira não conta, porque ali o detector falha mesmo.
+    for (const [k, b] of old) { const w = Math.min(b.r, c.r) - Math.max(b.l, c.l), h = Math.min(b.b, c.b) - Math.max(b.t, c.t); if (w > 0 && h > 0 && w * h > 0.7 * (b.r - b.l) * (b.b - b.t) && (b.b - b.t) / (c.b - c.t) > 0.25) k.miss++; }
+    this.tracks = out.concat(old.map(x => x[0]).filter(k => k.miss < 2 && this.shotAt - k.t < max));
   }
   /** Cor mediana do peito, na mesma imagem que o detector viu. */
   shirt(p) {

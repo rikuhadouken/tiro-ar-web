@@ -49,7 +49,7 @@ export class Match {
     for (const p of this.players) { this.refill(p); Object.assign(p, { kills: 0, deaths: 0, respawnAt: 0, smokeUntil: 0, blastUntil: 0, protectUntil: now + R.protectMs }); }
   }
   shot(p, w, target, zone, now) {
-    const next = p.next[w.id] ?? 0; if (now + 2 * w.interval < next) return; // folga para tiros que chegam aglomerados
+    const next = p.next[w.id] ?? 0; if (now + 5 * w.interval < next) return; // folga: os tiros esperam a prova da câmera e chegam aglomerados
     p.next[w.id] = Math.max(next, now) + w.interval * 0.9; p.protectUntil = 0; this.emit({ t: 'shotfx', from: p.id, weapon: w.id });
     const v = this.p(target); if (v) this.hurt(p, v, damageAt(w, zone), zone, w.id, now);
   }
